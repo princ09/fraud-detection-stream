@@ -1,0 +1,31 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fraud detection (streaming)</title>
+<style>body{background:#0a192f;color:#ccd6f6;font:14px/1.5 monospace;max-width:1050px;margin:24px auto;padding:0 16px}a{color:#64ffda}input,select,button{font:inherit;background:#112240;color:#ccd6f6;border:1px solid #233554;border-radius:4px;padding:5px}button{color:#64ffda;border-color:#64ffda;cursor:pointer}table{border-collapse:collapse;width:100%}td,th{border:1px solid #233554;padding:3px 8px;text-align:left;vertical-align:top}small{color:#8892b0}.g{display:grid;grid-template-columns:3fr 2fr;gap:16px}.block{color:#ff6b6b}.review{color:#ffd166}.approve{color:#64ffda}.err{color:#ff6b6b}@media(max-width:800px){.g{grid-template-columns:1fr}}</style>
+<a href="https://princ09.github.io/projects.html">&larr; Projects</a> · <a href="https://github.com/princ09/fraud-detection-stream">Code</a>
+<h1>Fraud and anomaly detection (streaming)</h1>
+<p>Each transaction is scored as it arrives: per-user running statistics (amount, speed of travel, new device, 10-minute velocity), a handful of explainable rules, and a small logistic regression. Low scores are approved, high scores blocked, the middle goes to a review queue. When an analyst labels a case, the model learns from it. All data is synthetic.</p>
+<p>Engine: <select id="mode"><option value="local">In-browser</option><option value="live">Live API (Render free, first call ~50 s)</option></select> <small id="st"></small> <span id="err" class="err"></span></p>
+<p><button id="gen">Stream 30 synthetic transactions</button> <button id="one">Score one custom transaction</button> amount <input id="amt" value="52000" size="6"> category <select id="cat"><option>grocery</option><option>electronics</option><option selected>giftcards</option><option>crypto</option></select> <label><input type="checkbox" id="nd" checked> new device</label> <label><input type="checkbox" id="far" checked> far from home</label></p>
+<p><small id="sum"></small></p>
+<div class="g"><div><h3>Scored stream</h3><table id="tx"></table></div><div><h3>Review queue</h3><table id="rq"></table><p><small id="w"></small></p></div></div>
+<script type="module">
+import {FraudEngine,pretrain,simulate} from './engine.js';
+const API='__API__',$=id=>document.getElementById(id);
+const eng=pretrain(new FraudEngine());let seed=100,feed=[];
+const J=async(p,m='GET',b)=>{$('st').textContent='working...';try{const r=await fetch(API+p,{method:m,headers:{'content-type':'application/json'},body:b&&JSON.stringify(b)});const d=await r.json();$('st').textContent='';if(!r.ok)throw new Error(d.error);return d}catch(e){$('st').textContent='';$('err').textContent=e.message;throw e}};
+const live=()=>$('mode').value==='live';
+const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+async function gen(){$('err').textContent='';if(live()){const r=await J('/simulate','POST',{n:30});feed=r.results.concat(feed)}else{const rs=simulate(seed++,30,Date.now()-6*3600e3).map(t=>({...eng.score(t),truth:t.fraud?'fraud':'legit'}));feed=rs.concat(feed)}feed=feed.slice(0,60);await show()}
+async function one(){$('err').textContent='';const b={userId:'demo',ts:Date.now(),amount:+$('amt').value,category:$('cat').value,device:$('nd').checked?'new-device':'d-demo',lat:$('far').checked?28.6:19.07,lon:$('far').checked?77.2:72.87};
+ for(let i=0;i<3;i++){const base={...b,amount:300,category:'grocery',device:'d-demo',lat:19.07,lon:72.87,ts:b.ts-(3-i)*3600e3};live()?await J('/score','POST',base):eng.score(base)} // give the demo user a normal history
+ const r=live()?await J('/score','POST',b):eng.score(b);feed.unshift({...r,truth:'?'});await show()}
+async function label(id,fraud){live()?await J('/review','POST',{id,fraud}):eng.review(id,fraud);feed.forEach(r=>{if(r.id===id)r.label=fraud?'fraud':'legit'});await show()}
+window.label=label;
+async function show(){const q=live()?(await J('/queue')).queue:eng.queue;const st=live()?await J('/stats'):{stats:eng.stats,weights:eng.model.w,trained:eng.model.seen};
+ const labelled=feed.filter(r=>r.truth&&r.truth!=='?');let tp=0,fp=0,fn=0;labelled.forEach(r=>{const fl=r.decision!=='approve';if(fl&&r.truth==='fraud')tp++;else if(fl)fp++;else if(r.truth==='fraud')fn++});
+ $('sum').textContent=`approved ${st.stats.approve} · review ${st.stats.review} · blocked ${st.stats.block} · labelled by analyst ${st.stats.reviewed} · on this screen (synthetic ground truth): caught ${tp}, false alarms ${fp}, missed ${fn}`;
+ $('tx').innerHTML='<tr><th>user</th><th>amount</th><th>category</th><th>score</th><th>decision</th><th>why</th><th>truth</th></tr>'+feed.map(r=>`<tr><td>${esc(r.tx.userId)}</td><td>${r.tx.amount}</td><td>${r.tx.category}</td><td>${r.score}<br><small>rules ${r.ruleScore.toFixed(2)} · model ${r.modelScore}</small></td><td class="${r.decision}">${r.decision}</td><td>${r.reasons.map(esc).join('; ')||'-'}</td><td>${r.truth||''}${r.label?' (you: '+r.label+')':''}</td></tr>`).join('');
+ $('rq').innerHTML='<tr><th>case</th><th>action</th></tr>'+q.slice(-12).reverse().map(r=>`<tr><td>#${r.id} ${esc(r.tx.userId)} ${r.tx.amount} ${r.tx.category}<br><small>score ${r.score}; ${r.reasons.map(esc).join('; ')||'no rule hit'}</small></td><td><button onclick="label(${r.id},true)">Fraud</button> <button onclick="label(${r.id},false)">Legit</button></td></tr>`).join('');
+ $('w').textContent='model weights: '+['amountZ','velocity','newDevice','travel','night','category','bias'].map((n,i)=>n+' '+st.weights[i].toFixed(2)).join(', ')+` (${st.trained} training steps)`}
+$('gen').onclick=gen;$('one').onclick=one;$('mode').onchange=async()=>{feed=[];await show()};
+await gen();
+</script></html>

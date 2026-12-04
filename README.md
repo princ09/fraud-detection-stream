@@ -3,7 +3,7 @@
 Scores every transaction as it arrives and routes it: approve, send to a human review queue, or block. Node backend plus a static demo.
 
 - **Live demo:** https://princ09.github.io/fraud-detection-stream/ (pick "Live API" to use the Render backend)
-- **API:** __API__/health
+- **API:** https://fraud-detection-stream.onrender.com/health
 
 ## How it scores
 - **Per-user features, updated one event at a time:** running mean and standard deviation of amount (Welford), transactions in the last 10 minutes, new device, travel speed from the previous location (haversine), night hour, category risk.
